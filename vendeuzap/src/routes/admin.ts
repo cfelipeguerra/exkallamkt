@@ -19,6 +19,9 @@ import { markQualified, platformsFor, registerSale } from '../tracking.js';
 import type { Account, Client, Contact, Sale, TrackEvent, TrackingLink } from '../types.js';
 import { campaignsCard, funnelCard, kpiRow, sourcesCard } from '../views/components.js';
 import {
+  type ContactRow, contactsTable, filtersBar, formatPhone, listSummary, pagerBottom, parseContactFilters, queryContacts, recentContacts,
+} from '../views/contacts.js';
+import {
   ago, brl, copyable, dt, html, initials, layout, raw, type Raw, SOURCE_LABEL, sourceChip, STATUS_PILL,
 } from '../views/html.js';
 
@@ -59,11 +62,6 @@ const back = (reply: FastifyReply, url: string, msg?: string) =>
 const safeBack = (v: string | undefined, fallback: string) => (v && /^\/admin(\/|$)/.test(v) ? v : fallback);
 
 const flashOf = (req: FastifyRequest) => ((req.query as Form).msg as string | undefined) ?? null;
-
-export function formatPhone(p: string): string {
-  const m = p.match(/^55(\d{2})(\d{4,5})(\d{4})$/);
-  return m ? `(${m[1]}) ${m[2]}-${m[3]}` : `+${p}`;
-}
 
 function connection(c: Client): Raw {
   if (!c.active) return html`<span class="pill"><span class="dot"></span>Pausado</span>`;
@@ -132,28 +130,9 @@ function qualifyButton(contact: Contact, backUrl: string): Raw {
     <input type="hidden" name="back" value="${backUrl}"><button class="ghost sm" title="Marcar como lead qualificado e avisar Meta e GA4">Qualificar</button></form>`;
 }
 
-type ContactRow = Contact & { campaign: string | null; sales_total: number | null };
-
-function contactsTable(rows: ContactRow[], client: Client, backUrl: string): Raw {
-  if (!rows.length) {
-    return html`<div class="empty"><b>Nenhuma conversa encontrada</b>As conversas aparecem aqui assim que o WhatsApp do cliente receber mensagens.</div>`;
-  }
-  return html`<div class="table-wrap"><table>
-  <tr><th>Contato</th><th>Origem</th><th>Situação</th><th>Última mensagem</th><th class="num">Comprou</th><th></th></tr>
-  ${rows.map(
-    (c) => html`<tr>
-      <td><div class="person"><span class="avatar">${initials(c.push_name)}</span><div><b>${c.push_name || 'Sem nome'}</b><span>${formatPhone(c.phone)}</span></div></div></td>
-      <td>${sourceChip(c.source)}${c.campaign ? html`<div class="muted small" style="margin-top:3px">${c.campaign}</div>` : ''}</td>
-      <td>${STATUS_PILL[c.status]}</td>
-      <td class="muted" title="${dt(c.last_message_at)}">${ago(c.last_message_at)}</td>
-      <td class="num">${c.sales_total ? html`<b>${brl(c.sales_total, client.currency)}</b>` : html`<span class="muted">—</span>`}</td>
-      <td class="num"><div class="row" style="justify-content:flex-end;flex-wrap:nowrap">${c.status === 'lead' ? qualifyButton(c, backUrl) : ''}${saleButton(c, client, backUrl)}</div></td></tr>`,
-  )}</table></div>`;
-}
-
-const CONTACT_SELECT = `SELECT c.*, COALESCE(k.utm_campaign, c.ad_title) campaign,
-  (SELECT SUM(value) FROM sales s WHERE s.contact_id = c.id) sales_total
-  FROM contacts c LEFT JOIN clicks k ON k.id = c.click_id`;
+/** Tabela de conversas do painel: a mesma do relatório, com os botões de qualificar e registrar venda. */
+const panelContacts = (rows: ContactRow[], client: Client, backUrl: string): Raw =>
+  contactsTable(rows, client.currency, (c) => html`<div class="row" style="justify-content:flex-end;flex-wrap:nowrap">${c.status === 'lead' ? qualifyButton(c, backUrl) : ''}${saleButton(c, client, backUrl)}</div>`);
 
 interface EventGroup {
   event_id: string;
@@ -614,9 +593,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
     const c = visibleClient((req.params as Form).id);
     if (!c) return notFound(reply);
     const s = clientStats(db, c.id);
-    const recent = db
-      .prepare(`${CONTACT_SELECT} WHERE c.client_id = ? AND c.messages_in > 0 ORDER BY c.last_message_at DESC LIMIT 6`)
-      .all(c.id) as ContactRow[];
+    const recent = recentContacts(db, c.id);
     const setupPending = !c.last_webhook_at || !platformsFor(c).length;
     const body = html`
       ${setupPending ? html`<div class="card" style="border-color:var(--warn);margin-bottom:16px"><div class="row"><div class="spacer"><h3>Instalação incompleta</h3>
@@ -626,7 +603,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
       <div class="grid g2" style="margin-top:16px">${sourcesCard(s, c.currency)}${funnelCard(s)}</div>
       <div style="margin-top:16px">${campaignsCard(s, c.currency)}</div>
       <div class="card" style="margin-top:16px"><div class="card-head"><h2>Conversas recentes</h2><a href="/admin/clients/${c.id}/contacts">Ver todas →</a></div>
-        ${contactsTable(recent, c, `/admin/clients/${c.id}`)}</div>`;
+        ${panelContacts(recent, c, `/admin/clients/${c.id}`)}</div>`;
     send(reply, clientPage(db, c, 'overview', body, flashOf(req)));
   });
 
@@ -634,32 +611,15 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
   app.get('/admin/clients/:id/contacts', async (req, reply) => {
     const c = visibleClient((req.params as Form).id);
     if (!c) return notFound(reply);
-    const qs = req.query as Form;
-    const q = (qs.q || '').trim();
-    const status = ['lead', 'qualified', 'customer'].includes(qs.status || '') ? qs.status! : '';
-    const source = Object.keys(SOURCE_LABEL).includes(qs.source || '') ? qs.source! : '';
-    const like = `%${q}%`;
-    const rows = db
-      .prepare(
-        `${CONTACT_SELECT} WHERE c.client_id = ? AND c.messages_in > 0
-         AND (? = '' OR c.phone LIKE ? OR c.push_name LIKE ?) AND (? = '' OR c.status = ?) AND (? = '' OR c.source = ?)
-         ORDER BY c.last_message_at DESC LIMIT 300`,
-      )
-      .all(c.id, q, like, like, status, status, source, source) as ContactRow[];
-    const link = (st: string) => {
-      const p = new URLSearchParams({ ...(q ? { q } : {}), ...(st ? { status: st } : {}), ...(source ? { source } : {}) });
-      return `/admin/clients/${c.id}/contacts${p.size ? `?${p}` : ''}`;
-    };
+    const f = parseContactFilters(req.query as Form);
+    const base = `/admin/clients/${c.id}/contacts`;
+    const { rows, total, pages, page } = queryContacts(db, c.id, f);
     const backUrl = req.url;
     const body = html`<div class="card">
-      <form class="filters" method="get">
-        <div class="seg">${[['', 'Todas'], ['lead', 'Leads'], ['qualified', 'Qualificados'], ['customer', 'Clientes']].map(([k, l]) => html`<a class="${status === k ? 'on' : ''}" href="${link(k)}">${l}</a>`)}</div>
-        ${status ? html`<input type="hidden" name="status" value="${status}">` : ''}
-        <select name="source" onchange="this.form.submit()" aria-label="Origem"><option value="">Todas as origens</option>
-          ${Object.entries(SOURCE_LABEL).map(([k, l]) => html`<option value="${k}" ${source === k ? raw('selected') : ''}>${l}</option>`)}</select>
-        <input name="q" value="${q}" placeholder="Buscar nome ou telefone" aria-label="Buscar">
-      </form>
-      ${contactsTable(rows, c, backUrl)}</div>`;
+      ${filtersBar(base, f)}
+      ${listSummary(base, f, total, page, pages)}
+      ${panelContacts(rows, c, backUrl)}
+      ${pagerBottom(base, f, page, pages)}</div>`;
     send(reply, clientPage(db, c, 'contacts', body, flashOf(req)));
   });
 

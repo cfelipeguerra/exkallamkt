@@ -129,7 +129,8 @@ Para customizar widgets de WhatsApp no site, a tag expõe `Vendeuzap.whatsappUrl
 | `POST /api/click` | Cliques enviados pela tag |
 | `POST /api/v1/sales`, `GET /api/v1/contacts/:phone` | API por cliente (Bearer) |
 | `GET /feeds/google-ads/:token.csv` | Feed para upload agendado do Google Ads |
-| `GET /report/:token` | Relatório do cliente |
+| `GET /report/:token` | Relatório do cliente (resumo) |
+| `GET /report/:token/conversas` | Conversas do cliente: nome, telefone, origem, entrada e última mensagem (somente leitura). Filtros por período de entrada (hoje, 7, 14, 30 dias, personalizado), origem, situação e busca. Ordem padrão: pela primeira mensagem, da mais nova para a mais antiga |
 | `GET /health` | Health check |
 
 ## Privacidade (LGPD)

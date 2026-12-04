@@ -227,6 +227,15 @@ pre{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--s
 .client-card .nums span{font-size:12px;color:var(--muted)}
 .client-card .foot{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
 .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.filters-stack{display:grid;gap:10px;margin-bottom:6px}
+.filters-stack .filters{margin-bottom:0}
+.flabel{font-weight:600}
+.filters input[type=date]{width:auto;min-width:150px}
+.filters-stack .seg{flex-wrap:wrap;max-width:100%}
+.filters-stack .filters{min-width:0}
+.filters input:not([type=hidden]),.filters select{max-width:100%;min-width:0}
+.list-sum{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:10px 0 12px}
+.pager{display:flex;gap:10px;align-items:center;justify-content:center;margin:14px 0 4px}
 .seg{display:inline-flex;background:var(--surface-2);border-radius:9px;padding:3px}
 .seg a{padding:5px 12px;border-radius:7px;text-decoration:none;font-size:13px;font-weight:600;color:var(--muted)}
 .seg a.on{background:var(--surface);color:var(--text);box-shadow:var(--shadow)}
