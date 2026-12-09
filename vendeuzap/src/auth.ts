@@ -99,3 +99,26 @@ export function consumeLoginToken(db: DB, token: string): User | null {
   db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(now(), row.user_id);
   return (db.prepare('SELECT * FROM users WHERE id = ?').get(row.user_id) as User | undefined) ?? null;
 }
+
+// ---------------------------------------------------------------------------
+// Link de conexão do WhatsApp (enviado ao cliente; vale 7 dias e só abre a tela de QR Code daquele número)
+// ---------------------------------------------------------------------------
+
+const CONNECT_DAYS = 7;
+const connectSig = (clientId: number, exp: number) => sign(`conectar.${clientId}.${exp}`);
+
+export function createConnectToken(clientId: number, days = CONNECT_DAYS): string {
+  const exp = now() + days * 86400;
+  return `${clientId}.${exp}.${connectSig(clientId, exp)}`;
+}
+
+/** Devolve o ID do cliente se o link é autêntico e não expirou. */
+export function verifyConnectToken(t: string): number | null {
+  const [id, exp, sig] = String(t || '').split('.');
+  const clientId = Number(id);
+  if (!Number.isInteger(clientId) || clientId <= 0 || !exp || !sig) return null;
+  if (!safeEq(sig, connectSig(clientId, Number(exp))) || Number(exp) < now()) return null;
+  return clientId;
+}
+
+export const connectUrl = (clientId: number) => `${config.baseUrl}/conectar/${createConnectToken(clientId)}`;

@@ -183,6 +183,20 @@ const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
   );
   `,
+  // 7: alertas de conexão do WhatsApp (desconectado ou conectado sem receber mensagens)
+  `
+  CREATE TABLE connection_alerts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,              -- 'disconnected' | 'silent'
+    detail TEXT,
+    strikes INTEGER NOT NULL DEFAULT 1,
+    opened_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    notified_at INTEGER,
+    resolved_at INTEGER
+  );
+  CREATE UNIQUE INDEX connection_alerts_open ON connection_alerts(client_id) WHERE resolved_at IS NULL;
+  `,
 ];
 
 export function openDb(path = config.dbPath): DB {

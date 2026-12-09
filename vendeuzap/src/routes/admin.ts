@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { canSee, checkAdminAuth, currentViewer, customerViewer, type Viewer, viewerStore } from '../auth.js';
+import { canSee, checkAdminAuth, connectUrl, currentViewer, customerViewer, type Viewer, viewerStore } from '../auth.js';
 import { config } from '../config.js';
 import { planLabel } from '../email.js';
 import type { DB } from '../db.js';
@@ -17,6 +17,9 @@ import { encrypt, normalizePhone, parseMoney, slugify, token } from '../lib/util
 import { clientStats, failedEvents } from '../stats.js';
 import { markQualified, platformsFor, registerSale } from '../tracking.js';
 import type { Account, Client, Contact, Sale, TrackEvent, TrackingLink } from '../types.js';
+import { connectCreate, connectPair, connectStatus } from '../connect.js';
+import { type ConnectionAlert, confirmedAlerts } from '../monitor.js';
+import { qrPanel } from '../views/qr.js';
 import { campaignsCard, funnelCard, kpiRow, sourcesCard } from '../views/components.js';
 import {
   type ContactRow, contactsTable, filtersBar, formatPhone, listSummary, pagerBottom, parseContactFilters, queryContacts, recentContacts,
@@ -63,8 +66,11 @@ const safeBack = (v: string | undefined, fallback: string) => (v && /^\/admin(\/
 
 const flashOf = (req: FastifyRequest) => ((req.query as Form).msg as string | undefined) ?? null;
 
-function connection(c: Client): Raw {
+function connection(c: Client, alert?: ConnectionAlert): Raw {
   if (!c.active) return html`<span class="pill"><span class="dot"></span>Pausado</span>`;
+  if (alert) {
+    return html`<span class="pill pill-err" title="${alert.detail ?? ''}"><span class="dot"></span>${alert.kind === 'disconnected' ? 'WhatsApp desconectado' : 'Sem receber mensagens'}</span>`;
+  }
   if (!c.last_webhook_at) return html`<span class="pill pill-warn" title="O Vendeuzap ainda não recebeu nenhuma mensagem deste WhatsApp. Abra a aba Instalação para ver o motivo."><span class="dot"></span>Aguardando conexão</span>`;
   const idle = now() - c.last_webhook_at;
   if (idle < 2 * 86400) return html`<span class="pill pill-ok"><span class="dot"></span>Conectado</span>`;
@@ -96,10 +102,15 @@ function clientPage(db: DB, c: Client, tab: Tab, body: Raw, flash: string | null
     ['setup', 'Instalação', '/setup'],
     ['edit', 'Configurações', '/edit'],
   ];
-  const head = html`
+  const alert = confirmedAlerts(db).get(c.id);
+  const alertBox = alert
+    ? html`<div class="notice" style="background:var(--err-soft,#fde8e8)"><b>${alert.kind === 'disconnected' ? 'WhatsApp desconectado.' : 'Conectado, mas sem receber mensagens.'}</b>
+        ${alert.detail} <a href="/admin/clients/${c.id}/setup">Ver o que fazer →</a></div>`
+    : '';
+  const head = html`${alertBox}
   <a class="back" href="/admin">← ${isCustomer() ? 'Meus números' : 'Clientes'}</a>
   <div class="page-head"><div><h1>${c.name}</h1>
-    <div class="row sub">${connection(c)}<span>WhatsApp ${formatPhone(c.whatsapp_number)}</span></div></div>
+    <div class="row sub">${connection(c, alert)}<span>WhatsApp ${formatPhone(c.whatsapp_number)}</span></div></div>
     <a class="btn ghost" href="/report/${c.report_token}" target="_blank" rel="noopener">Relatório do cliente ↗</a></div>
   <nav class="tabs">${tabs.map(
     ([key, label, path]) =>
@@ -213,37 +224,17 @@ interface WaStep {
   content: Raw;
 }
 
-const QR_SCRIPT = `(function(){var box=document.querySelector('[data-qr]');if(!box)return;var url=box.getAttribute('data-qr');
-var img=box.querySelector('img'),wait=box.querySelector('.qr-wait'),pc=box.querySelector('.pair-code'),stopped=false;
-function show(d){if(d.state==='open'){stopped=true;location.href=location.pathname+'?msg='+encodeURIComponent('WhatsApp conectado! Envie uma mensagem de teste para o número do cliente.');return}
-if(d.error){wait.textContent='Não foi possível falar com o WhatsApp Manager: '+d.error;wait.hidden=false;return}
-if(d.base64){img.src=d.base64;img.hidden=false;wait.hidden=true}
-if(d.pairingCode&&pc){pc.textContent=d.pairingCode.replace(/(.{4})(.{4})/,'$1-$2');pc.hidden=false}}
-function poll(q){fetch(url+(q||''),{credentials:'same-origin'}).then(function(r){return r.json()}).then(show).catch(function(){})}
-poll();setInterval(function(){if(!stopped)poll()},5000);
-var f=box.querySelector('form.pair');if(f)f.addEventListener('submit',function(e){e.preventDefault();var b=f.querySelector('button'),n=f.querySelector('input').value;
-b.disabled=true;b.textContent='Gerando… (até 15 s)';pc.hidden=true;
-fetch(url.replace(/status$/,'pair'),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'number='+encodeURIComponent(n)})
-.then(function(r){return r.json()}).then(function(d){b.disabled=false;b.textContent='Gerar novo código';if(d.error&&!d.pairingCode){wait.hidden=false;wait.textContent=d.error}show(d)})
-.catch(function(){b.disabled=false;b.textContent='Gerar código'})});})();`;
-
-function qrPanel(c: Client, statusUrl: string): Raw {
-  return html`<div class="qr" data-qr="${statusUrl}">
-    <div class="qr-box"><img alt="QR Code para conectar o WhatsApp" hidden><span class="qr-wait muted small">Gerando QR Code…</span></div>
-    <div>
-      <ol class="qr-steps">
-        <li>No celular do cliente, abra o <b>WhatsApp</b>.</li>
-        <li>Toque em <b>⋮</b> (Android) ou <b>Configurações</b> (iPhone) › <b>Aparelhos conectados</b> › <b>Conectar um aparelho</b>.</li>
-        <li>Aponte a câmera para o código ao lado.</li>
-      </ol>
-      <p class="help">O código se renova sozinho. Quando a conexão for feita, esta página atualiza automaticamente.</p>
-      <details class="more"><summary>Conectar com um código no lugar do QR Code</summary>
-        <form class="row pair" style="margin-top:10px"><input name="number" inputmode="tel" value="${formatPhone(c.whatsapp_number)}" style="max-width:220px" aria-label="Número do WhatsApp"><button class="ghost sm">Gerar código</button></form>
-        <p class="pair-code" hidden></p>
-        <p class="help">No celular: Aparelhos conectados › Conectar um aparelho › <b>Conectar com número de telefone</b>, e digite o código. O código muda a cada poucos segundos; use sempre o que estiver aparecendo aqui. Se não funcionar, tente o número sem o 9 depois do DDD (algumas contas antigas são registradas assim).</p>
-      </details>
-    </div>
-  </div><script>${raw(QR_SCRIPT)}</script>`;
+/** Link para o cliente conectar o próprio WhatsApp (QR Code ou código), sem login. Vale 7 dias. */
+function connectLinkBlock(c: Client): Raw {
+  if (isCustomer()) return html``;
+  const link = connectUrl(c.id);
+  const msg = `Olá! Para conectar o seu WhatsApp ao Vendeuzap, abra este link e siga os passos (vale por 7 dias): ${link}`;
+  const to = c.whatsapp_number ? `https://wa.me/${c.whatsapp_number}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+  return html`<details class="more"><summary>Enviar link de conexão para o cliente</summary>
+    <p class="help" style="margin-top:10px">O cliente abre o link, lê o QR Code (ou usa o código de pareamento) e conecta sozinho, sem precisar de login. O link vale 7 dias e só serve a este número.</p>
+    ${copyable(link)}
+    <div class="row" style="margin-top:10px"><a class="btn ghost sm" href="${to}" target="_blank" rel="noopener">Enviar pelo WhatsApp</a></div>
+    <p class="help">Dica: a leitura do QR Code precisa ser feita por outro aparelho (um computador, por exemplo). Se o cliente abrir o link no próprio celular, ele usa "Conectar com um código".</p></details>`;
 }
 
 async function whatsappStep(c: Client, webhookUrl: string): Promise<WaStep> {
@@ -282,7 +273,8 @@ async function whatsappStep(c: Client, webhookUrl: string): Promise<WaStep> {
       state, linked: false, pill: html`<span class="pill pill-warn">Não conectado</span>`,
       content: html`<p class="muted">Vamos criar a instância <b>${c.evolution_instance}</b> no WhatsApp Manager e mostrar o QR Code para o cliente ler com o celular.</p>
         <form method="post" action="${base}/create"><button>Criar e mostrar QR Code</button></form>
-        <p class="help">Se este número já está conectado no Manager com outro nome, corrija o nome da instância em Configurações em vez de criar outra.</p>`,
+        <p class="help">Se este número já está conectado no Manager com outro nome, corrija o nome da instância em Configurações em vez de criar outra.</p>
+        ${connectLinkBlock(c)}`,
     };
   }
 
@@ -290,11 +282,12 @@ async function whatsappStep(c: Client, webhookUrl: string): Promise<WaStep> {
     return {
       state, linked, pill: html`<span class="pill pill-warn">Aguardando leitura do QR Code</span>`,
       content: html`${qrPanel(c, `${base}/status`)}
-        ${!linked ? html`<p class="help" style="margin-top:12px">Assim que conectar, clique em "Ligar ao Vendeuzap" se o passo não ficar verde sozinho.</p>` : ''}`,
+        ${!linked ? html`<p class="help" style="margin-top:12px">Assim que conectar, clique em "Ligar ao Vendeuzap" se o passo não ficar verde sozinho.</p>` : ''}
+        ${connectLinkBlock(c)}`,
     };
   }
 
-  const logout = html`<details class="more"><summary>Desconectar ou reconectar este WhatsApp</summary>
+  const logout = html`${connectLinkBlock(c)}<details class="more"><summary>Desconectar ou reconectar este WhatsApp</summary>
     <form method="post" action="${base}/reset" style="margin-top:10px" onsubmit="return confirm('Recriar a conexão deste WhatsApp? O cliente precisará ler o QR Code de novo.')">
       <button class="ghost sm">Reconectar do zero (novo QR Code)</button>
       <p class="help">Use quando o WhatsApp está conectado mas as mensagens não chegam. Recria a conexão e liga de novo ao Vendeuzap; o cliente lê um QR Code novo.</p></form>
@@ -483,6 +476,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
     const acc = viewer.account;
     const limit = acc?.numbers_allowed ?? 0;
     const canAdd = !!acc && ['active', 'trialing'].includes(acc.status) && clients.length < limit;
+    const alerts = confirmedAlerts(db);
     const items = clients.map((c) => ({ c, s: clientStats(db, c.id) }));
     return html`
     ${accountBanner(acc)}
@@ -491,7 +485,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
       ${canAdd ? html`<a class="btn" href="/admin/clients/new">+ Adicionar número</a>` : ''}</div>
     ${items.length ? html`<div class="grid g3">${items.map(({ c, s }) => html`
       <a class="card client-card" href="/admin/clients/${c.id}">
-        <div class="top"><h3 style="margin:0">${c.name}</h3><span class="muted small">${c.whatsapp_number ? formatPhone(c.whatsapp_number) : 'WhatsApp não informado'}</span>${connection(c)}</div>
+        <div class="top"><h3 style="margin:0">${c.name}</h3><span class="muted small">${c.whatsapp_number ? formatPhone(c.whatsapp_number) : 'WhatsApp não informado'}</span>${connection(c, alerts.get(c.id))}</div>
         <div class="nums"><div><b>${s.leads}</b><span>conversas</span></div><div><b>${s.sales}</b><span>vendas</span></div><div><b>${brl(s.revenue, c.currency).replace(/,\d{2}$/, '')}</b><span>faturado</span></div></div>
         <div class="foot">${platformsFor(c).length ? platformsFor(c).map((p) => html`<span class="chip">${PLATFORM_LABEL[p]}</span>`) : html`<span class="pill pill-warn">Falta configurar Meta ou Google</span>`}</div>
       </a>`)}</div>`
@@ -522,6 +516,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
     const viewer = currentViewer();
     const clients = (db.prepare('SELECT * FROM clients ORDER BY active DESC, name').all() as Client[]).filter((c) => canSee(viewer, c.id));
     if (isCustomer(viewer)) return send(reply, layout('Meus números', customerHome(viewer, clients), { flash: flashOf(req) }));
+    const alerts = confirmedAlerts(db);
     const items = clients.map((c) => ({ c, s: clientStats(db, c.id), failed: failedEvents(db, c.id) }));
     const total = items.reduce((a, { s }) => ({ leads: a.leads + s.leads, sales: a.sales + s.sales }), { leads: 0, sales: 0 });
     const revenueByCurrency = new Map<string, number>();
@@ -540,7 +535,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
     </div>
     <div class="grid g3">${items.map(({ c, s, failed }) => html`
       <a class="card client-card" href="/admin/clients/${c.id}">
-        <div class="top"><h3 style="margin:0">${c.name}</h3><span class="muted small">${formatPhone(c.whatsapp_number)}</span>${connection(c)}</div>
+        <div class="top"><h3 style="margin:0">${c.name}</h3><span class="muted small">${formatPhone(c.whatsapp_number)}</span>${connection(c, alerts.get(c.id))}</div>
         <div class="nums"><div><b>${s.leads}</b><span>conversas</span></div><div><b>${s.sales}</b><span>vendas</span></div><div><b>${brl(s.revenue, c.currency).replace(/,\d{2}$/, '')}</b><span>faturado</span></div></div>
         <div class="foot">${platformsFor(c).length ? platformsFor(c).map((p) => html`<span class="chip">${PLATFORM_LABEL[p]}</span>`) : html`<span class="pill pill-warn">Nenhum destino configurado</span>`}
           ${failed ? html`<span class="pill pill-err">${failed} envio${failed > 1 ? 's' : ''} com falha</span>` : ''}</div>
@@ -871,33 +866,14 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
     const c = visibleClient((req.params as Form).id);
     if (!c) return reply.code(404).send({ error: 'cliente não encontrado' });
     reply.header('Cache-Control', 'no-store');
-    try {
-      const state = await getInstanceState(c.evolution_instance);
-      if (state === 'missing' || state === 'open') return { state };
-      return await connectInstance(c.evolution_instance, normalizePhone((req.query as Form).number || ''));
-    } catch (err) {
-      return { state: 'error', error: (err as Error).message.slice(0, 200) };
-    }
+    return connectStatus(c, (req.query as Form).number);
   });
 
   /** Gera o código de pareamento para o número informado (recria a instância ainda não conectada). */
   app.post('/admin/clients/:id/whatsapp/pair', async (req, reply) => {
     const c = visibleClient((req.params as Form).id);
     if (!c) return reply.code(404).send({ error: 'cliente não encontrado' });
-    const number = normalizePhone(((req.body as Form) || {}).number || '');
-    if (!number || number.length < 12) return { state: 'error', error: 'Informe o número com DDD.' };
-    try {
-      const info = await requestPairingCode(c.evolution_instance, number);
-      if (info.state !== 'open') {
-        await setInstanceWebhook(c.evolution_instance, `${config.baseUrl}/webhooks/evolution/${c.webhook_token}`);
-      }
-      if (info.state !== 'open' && !info.pairingCode) {
-        return { ...info, error: 'O WhatsApp Manager não devolveu o código. Aguarde alguns segundos: ele aparece aqui assim que for gerado.' };
-      }
-      return info;
-    } catch (err) {
-      return { state: 'error', error: (err as Error).message.slice(0, 200) };
-    }
+    return connectPair(c, ((req.body as Form) || {}).number || '');
   });
 
   app.post('/admin/clients/:id/whatsapp/create', async (req, reply) => {
@@ -905,9 +881,8 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
     if (!c) return notFound(reply);
     const setup = `/admin/clients/${c.id}/setup`;
     try {
-      if ((await getInstanceState(c.evolution_instance)) === 'missing') await createInstance(c.evolution_instance);
       // Webhook configurado já na criação: as mensagens chegam assim que o QR Code for lido
-      await setInstanceWebhook(c.evolution_instance, `${config.baseUrl}/webhooks/evolution/${c.webhook_token}`);
+      await connectCreate(c);
       return back(reply, setup, 'Instância criada. Agora leia o QR Code com o celular do cliente.');
     } catch (err) {
       return back(reply, setup, `Falha ao criar a instância: ${(err as Error).message}`);

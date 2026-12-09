@@ -141,3 +141,30 @@ ${button(info.panelUrl, 'Abrir no painel')}`),
     text: `${rows.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\nO acesso já foi criado e o e-mail de boas-vindas foi enviado.\n${info.panelUrl}`,
   };
 }
+
+export function connectionAlertEmail(to: string, info: { name: string; kind: 'disconnected' | 'silent'; detail: string; panelUrl: string }): Email {
+  const title = info.kind === 'disconnected' ? 'WhatsApp desconectado' : 'WhatsApp conectado, mas sem mensagens';
+  const what = info.kind === 'disconnected'
+    ? 'O número perdeu a conexão com o WhatsApp Manager e deixou de registrar conversas. Em geral é preciso ler o QR Code de novo.'
+    : 'O número aparece como conectado, mas parou de receber mensagens. Isso costuma indicar que a conexão travou (por exemplo, depois de um reinício da Evolution).';
+  return {
+    to,
+    subject: `${title}: ${info.name}`,
+    html: wrap(title, `
+<p><b>${escapeHtml(info.name)}</b></p>
+<p>${escapeHtml(info.detail)}</p>
+<p>${escapeHtml(what)}</p>
+<p>Abra a aba Instalação do cliente. Se o WhatsApp aparece conectado mas não recebe, use <b>Reconectar do zero (novo QR Code)</b>, ou envie o link de conexão para o cliente.</p>
+${button(info.panelUrl, 'Abrir a instalação do cliente')}`),
+    text: `${title}: ${info.name}\n\n${info.detail}\n\n${what}\n\nAbra a aba Instalação: ${info.panelUrl}`,
+  };
+}
+
+export function connectionRecoveredEmail(to: string, info: { name: string; panelUrl: string }): Email {
+  return {
+    to,
+    subject: `WhatsApp voltou ao normal: ${info.name}`,
+    html: wrap('WhatsApp voltou ao normal', `<p><b>${escapeHtml(info.name)}</b> voltou a receber mensagens. Nada mais a fazer.</p>${button(info.panelUrl, 'Abrir o cliente')}`),
+    text: `${info.name} voltou a receber mensagens. Nada mais a fazer.\n${info.panelUrl}`,
+  };
+}

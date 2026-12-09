@@ -5,6 +5,7 @@ import type { DB } from './db.js';
 import { registerAccountRoutes } from './routes/account.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerApiRoutes } from './routes/api.js';
+import { registerConnectRoutes } from './routes/connect.js';
 import { registerPublicRoutes } from './routes/public.js';
 import { registerReportRoutes } from './routes/report.js';
 
@@ -16,7 +17,7 @@ export async function buildApp(db: DB, opts: { logger?: boolean } = {}): Promise
             // Não registra os tokens secretos que fazem parte de algumas URLs
             req: (req) => ({
               method: req.method,
-              url: req.url.replace(/\/(webhooks\/evolution|report|feeds\/google-ads|entrar)\/[^/?.]+/, '/$1/***'),
+              url: req.url.replace(/\/(webhooks\/evolution|report|feeds\/google-ads|entrar|conectar)\/[^/?.]+/, '/$1/***'),
             }),
           },
         }
@@ -46,6 +47,7 @@ export async function buildApp(db: DB, opts: { logger?: boolean } = {}): Promise
   registerAccountRoutes(app, db);
   registerAdminRoutes(app, db);
   registerReportRoutes(app, db);
+  registerConnectRoutes(app, db);
   app.get('/', async (_req, reply) => reply.redirect('/admin'));
   return app;
 }

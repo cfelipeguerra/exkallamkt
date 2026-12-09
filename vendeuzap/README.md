@@ -129,9 +129,18 @@ Para customizar widgets de WhatsApp no site, a tag expõe `Vendeuzap.whatsappUrl
 | `POST /api/click` | Cliques enviados pela tag |
 | `POST /api/v1/sales`, `GET /api/v1/contacts/:phone` | API por cliente (Bearer) |
 | `GET /feeds/google-ads/:token.csv` | Feed para upload agendado do Google Ads |
+| `GET /conectar/:link` | Página pública para o cliente conectar o próprio WhatsApp (QR Code ou código de pareamento). Link assinado, vale 7 dias, gerado na aba Instalação |
 | `GET /report/:token` | Relatório do cliente (resumo) |
 | `GET /report/:token/conversas` | Conversas do cliente: nome, telefone, origem, entrada e última mensagem (somente leitura). Filtros por período de entrada (hoje, 7, 14, 30 dias, personalizado), origem, situação e busca. Ordem padrão: pela primeira mensagem, da mais nova para a mais antiga |
 | `GET /health` | Health check |
+
+## Monitoramento da conexão
+
+A cada 10 minutos o Vendeuzap confere a conexão de cada cliente que já recebeu mensagens e avisa por e-mail (`NOTIFY_EMAIL`) quando:
+- o WhatsApp **desconectou** na Evolution (código 401, QR Code vencido, instância removida); ou
+- aparece como **conectado, mas não recebe mensagens** há mais tempo que o normal do cliente (14 h para quem tem 10+ contatos na semana; 36 h para 3 a 9; abaixo disso não avalia).
+
+O alerta só é confirmado depois de 2 verificações seguidas, sai um e-mail por problema (e outro quando volta ao normal) e aparece no painel enquanto durar. Para resolver, use **Reconectar do zero (novo QR Code)** na aba Instalação ou envie o link de conexão ao cliente. Clientes ainda em instalação não geram alerta.
 
 ## Privacidade (LGPD)
 
