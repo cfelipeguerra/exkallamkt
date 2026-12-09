@@ -9,7 +9,7 @@ import { now } from '../db.js';
 import { processEvent } from '../dispatcher.js';
 import {
   connectInstance, createInstance, evolutionConfigured, requestPairingCode, fetchLabels, findInstanceWebhook, getInstanceState,
-  type InstanceState, type InstanceWebhook, logoutInstance, setInstanceWebhook, webhookHasMessages, webhookIsOurs,
+  type InstanceState, type InstanceWebhook, isDeadConnection, logoutInstance, resetInstance, setInstanceWebhook, webhookHasMessages, webhookIsOurs,
 } from '../integrations/evolution.js';
 import { googleAdsApiEnabled } from '../integrations/platforms.js';
 import { renderMarkdown } from '../lib/markdown.js';
@@ -294,8 +294,11 @@ async function whatsappStep(c: Client, webhookUrl: string): Promise<WaStep> {
     };
   }
 
-  const logout = html`<details class="more"><summary>Desconectar este WhatsApp</summary>
-    <form method="post" action="${base}/logout" style="margin-top:10px" onsubmit="return confirm('Desconectar o WhatsApp deste cliente? Para voltar, será preciso ler o QR Code de novo.')">
+  const logout = html`<details class="more"><summary>Desconectar ou reconectar este WhatsApp</summary>
+    <form method="post" action="${base}/reset" style="margin-top:10px" onsubmit="return confirm('Recriar a conexão deste WhatsApp? O cliente precisará ler o QR Code de novo.')">
+      <button class="ghost sm">Reconectar do zero (novo QR Code)</button>
+      <p class="help">Use quando o WhatsApp está conectado mas as mensagens não chegam. Recria a conexão e liga de novo ao Vendeuzap; o cliente lê um QR Code novo.</p></form>
+    <form method="post" action="${base}/logout" style="margin-top:14px" onsubmit="return confirm('Desconectar o WhatsApp deste cliente? Para voltar, será preciso ler o QR Code de novo.')">
       <button class="danger sm">Desconectar</button></form></details>`;
 
   if (linked) {
@@ -918,7 +921,28 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
       await logoutInstance(c.evolution_instance);
       return back(reply, `/admin/clients/${c.id}/setup`, 'WhatsApp desconectado.');
     } catch (err) {
+      if (isDeadConnection(err)) {
+        // A conexão já estava morta e a Evolution não consegue desconectar: recria a instância
+        try {
+          await resetInstance(c.evolution_instance, `${config.baseUrl}/webhooks/evolution/${c.webhook_token}`);
+          return back(reply, `/admin/clients/${c.id}/setup`, 'A conexão estava travada, então recriamos a instância. Leia o QR Code com o celular do cliente.');
+        } catch (err2) {
+          return back(reply, `/admin/clients/${c.id}/setup`, `Falha ao recriar a conexão: ${(err2 as Error).message}`);
+        }
+      }
       return back(reply, `/admin/clients/${c.id}/setup`, `Falha ao desconectar: ${(err as Error).message}`);
+    }
+  });
+
+  /** Recria a conexão do zero (apaga a instância na Evolution, cria de novo e liga o webhook). */
+  app.post('/admin/clients/:id/whatsapp/reset', async (req, reply) => {
+    const c = visibleClient((req.params as Form).id);
+    if (!c) return notFound(reply);
+    try {
+      await resetInstance(c.evolution_instance, `${config.baseUrl}/webhooks/evolution/${c.webhook_token}`);
+      return back(reply, `/admin/clients/${c.id}/setup`, 'Conexão recriada. Leia o QR Code com o celular do cliente.');
+    } catch (err) {
+      return back(reply, `/admin/clients/${c.id}/setup`, `Falha ao recriar a conexão: ${(err as Error).message}`);
     }
   });
 

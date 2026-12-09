@@ -286,6 +286,35 @@ export async function requestPairingCode(instance: string, number: string): Prom
   throw lastErr;
 }
 
+/**
+ * Recria a instância do zero (apaga e cria de novo, com o webhook). Serve quando a conexão do WhatsApp travou:
+ * a Evolution mostra "open", mas não recebe mensagens e recusa o logout ("Connection Closed").
+ * O cliente precisa ler o QR Code de novo.
+ */
+export async function resetInstance(instance: string, webhookUrl: string): Promise<QrInfo> {
+  try {
+    await deleteInstance(instance);
+  } catch (err) {
+    if (!(err instanceof EvolutionError && err.status === 404)) throw err;
+  }
+  await sleep(1500);
+  let lastErr: unknown;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const qr = await createInstance(instance);
+      await setInstanceWebhook(instance, webhookUrl);
+      return qr;
+    } catch (err) {
+      lastErr = err;
+      await sleep(1500); // a remoção pode levar alguns instantes para liberar o nome
+    }
+  }
+  throw lastErr;
+}
+
+/** A Evolution recusa o logout quando a conexão já caiu por baixo dos panos. */
+export const isDeadConnection = (err: unknown): boolean => err instanceof EvolutionError && /Connection Closed/i.test(err.message);
+
 export async function logoutInstance(instance: string): Promise<void> {
   await evo(`/instance/logout/${encodeURIComponent(instance)}`, { method: 'DELETE' });
 }

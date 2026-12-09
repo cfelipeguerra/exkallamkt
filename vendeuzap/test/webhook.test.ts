@@ -12,6 +12,7 @@ const realFetch = globalThis.fetch;
 const evoCalls: string[] = [];
 let hookOf: Record<string, unknown> = {};
 let state = 'open';
+let logoutDead = false;
 
 /** Evolution de mentira: guarda o webhook de cada instância e registra as chamadas. */
 function fakeEvolution() {
@@ -24,6 +25,9 @@ function fakeEvolution() {
     evoCalls.push(`${init?.method ?? 'GET'} ${path}`);
     const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
     if (path.startsWith('/instance/connectionState/')) return json({ instance: { state } });
+    if (path.startsWith('/instance/logout/') && logoutDead) return json({ status: 500, error: 'Internal Server Error', response: { message: ['Error: Connection Closed'] } }, 500);
+    if (path.startsWith('/instance/delete/')) return json({ status: 'SUCCESS' });
+    if (path.startsWith('/instance/create')) return json({ qrcode: { base64: 'data:image/png;base64,AAAA' } });
     if (path.startsWith('/webhook/find/')) return json(hookOf[path.split('/').pop()!] ?? {}, 200);
     if (path.startsWith('/webhook/set/')) {
       const b = JSON.parse(String(init?.body)).webhook;
@@ -102,4 +106,27 @@ test('instância inexistente na Evolution é ignorada, e erro de uma não derrub
   assert.equal(await reconcileWebhooks(db, (m) => logs.push(m)), 0);
   assert.ok(logs.some((l) => l.includes('normal')), 'erro registrado no log');
   globalThis.fetch = orig;
+});
+
+const admin = { authorization: `Basic ${Buffer.from(`${config.admin.user}:${config.admin.password}`).toString('base64')}` };
+
+test('conexão travada: "Desconectar" falha com Connection Closed e o painel recria a instância sozinho', async () => {
+  const id = addClient('travada', 'tok-t');
+  logoutDead = true;
+  const r = await app.inject({ method: 'POST', url: `/admin/clients/${id}/whatsapp/logout`, headers: admin });
+  logoutDead = false;
+  assert.equal(r.statusCode, 303);
+  assert.match(decodeURIComponent(r.headers.location as string), /recriamos a instância/);
+  const calls = evoCalls.join('\n');
+  assert.match(calls, /DELETE \/instance\/delete\/travada/);
+  assert.match(calls, /POST \/instance\/create/);
+  assert.match(calls, /POST \/webhook\/set\/travada/, 'webhook religado');
+});
+
+test('"Reconectar do zero" recria a instância e liga o webhook', async () => {
+  const id = addClient('reset', 'tok-r');
+  const r = await app.inject({ method: 'POST', url: `/admin/clients/${id}/whatsapp/reset`, headers: admin });
+  assert.equal(r.statusCode, 303);
+  assert.match(decodeURIComponent(r.headers.location as string), /Conexão recriada/);
+  assert.match(evoCalls.join('\n'), /DELETE \/instance\/delete\/reset[\s\S]*POST \/instance\/create[\s\S]*POST \/webhook\/set\/reset/);
 });
