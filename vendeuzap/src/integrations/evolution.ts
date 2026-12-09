@@ -290,17 +290,28 @@ export async function logoutInstance(instance: string): Promise<void> {
   await evo(`/instance/logout/${encodeURIComponent(instance)}`, { method: 'DELETE' });
 }
 
+export interface InstanceWebhook {
+  url: string | null;
+  enabled: boolean;
+  /** Eventos assinados; nulo quando a Evolution não informa a lista. */
+  events: string[] | null;
+}
+
 /** Webhook atual da instância (para avisar antes de substituir o de outra ferramenta). */
-export async function findInstanceWebhook(instance: string): Promise<{ url: string | null; enabled: boolean } | null> {
+export async function findInstanceWebhook(instance: string): Promise<InstanceWebhook | null> {
   try {
     const res = (await evo(`/webhook/find/${encodeURIComponent(instance)}`)) as any;
     if (!res || typeof res !== 'object') return null;
-    return { url: res.url || null, enabled: Boolean(res.enabled) };
+    return { url: res.url || null, enabled: Boolean(res.enabled), events: Array.isArray(res.events) ? res.events.map(String) : null };
   } catch (err) {
     if (err instanceof EvolutionError && err.status === 404) return null;
     throw err;
   }
 }
+
+/** O webhook aponta para o Vendeuzap e assina as mensagens? (sem a lista de eventos, não dá para afirmar o contrário) */
+export const webhookIsOurs = (h: InstanceWebhook | null, url: string): boolean => Boolean(h?.enabled && h.url === url);
+export const webhookHasMessages = (h: InstanceWebhook | null): boolean => !h?.events || h.events.includes('MESSAGES_UPSERT');
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 export function setInstanceWebhook(instance: string, url: string): Promise<unknown> {

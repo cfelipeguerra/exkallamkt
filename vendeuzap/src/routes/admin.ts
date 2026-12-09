@@ -9,7 +9,7 @@ import { now } from '../db.js';
 import { processEvent } from '../dispatcher.js';
 import {
   connectInstance, createInstance, evolutionConfigured, requestPairingCode, fetchLabels, findInstanceWebhook, getInstanceState,
-  type InstanceState, logoutInstance, setInstanceWebhook,
+  type InstanceState, type InstanceWebhook, logoutInstance, setInstanceWebhook, webhookHasMessages, webhookIsOurs,
 } from '../integrations/evolution.js';
 import { googleAdsApiEnabled } from '../integrations/platforms.js';
 import { renderMarkdown } from '../lib/markdown.js';
@@ -65,7 +65,7 @@ const flashOf = (req: FastifyRequest) => ((req.query as Form).msg as string | un
 
 function connection(c: Client): Raw {
   if (!c.active) return html`<span class="pill"><span class="dot"></span>Pausado</span>`;
-  if (!c.last_webhook_at) return html`<span class="pill pill-warn"><span class="dot"></span>Aguardando conexão</span>`;
+  if (!c.last_webhook_at) return html`<span class="pill pill-warn" title="O Vendeuzap ainda não recebeu nenhuma mensagem deste WhatsApp. Abra a aba Instalação para ver o motivo."><span class="dot"></span>Aguardando conexão</span>`;
   const idle = now() - c.last_webhook_at;
   if (idle < 2 * 86400) return html`<span class="pill pill-ok"><span class="dot"></span>Conectado</span>`;
   return html`<span class="pill pill-warn" title="Última mensagem recebida ${ago(c.last_webhook_at)}"><span class="dot"></span>Sem mensagens ${ago(c.last_webhook_at)}</span>`;
@@ -260,7 +260,7 @@ async function whatsappStep(c: Client, webhookUrl: string): Promise<WaStep> {
   }
 
   let state: InstanceState;
-  let hook: { url: string | null; enabled: boolean } | null = null;
+  let hook: InstanceWebhook | null = null;
   try {
     state = await getInstanceState(c.evolution_instance);
     if (state !== 'missing') hook = await findInstanceWebhook(c.evolution_instance);
@@ -273,7 +273,8 @@ async function whatsappStep(c: Client, webhookUrl: string): Promise<WaStep> {
     };
   }
 
-  const linked = Boolean(hook?.enabled && hook.url === webhookUrl);
+  const urlOk = webhookIsOurs(hook, webhookUrl);
+  const linked = urlOk && webhookHasMessages(hook);
   const otherHook = hook?.enabled && hook.url && hook.url !== webhookUrl ? hook.url : null;
 
   if (state === 'missing') {
@@ -308,6 +309,7 @@ async function whatsappStep(c: Client, webhookUrl: string): Promise<WaStep> {
   return {
     state, linked, pill: html`<span class="pill pill-warn">Conectado, falta ligar ao Vendeuzap</span>`,
     content: html`<p class="muted">O WhatsApp está conectado na instância <b>${c.evolution_instance}</b>, mas ainda não envia as mensagens para o Vendeuzap.</p>
+      ${urlOk ? html`<div class="notice">O endereço do Vendeuzap está cadastrado na instância, mas ela não está enviando as <b>mensagens recebidas</b> (faltam eventos). Clique em "Ligar ao Vendeuzap" para corrigir.</div>` : ''}
       ${otherHook ? html`<div class="notice">⚠️ Esta instância já envia mensagens para outra ferramenta:<br><code>${otherHook}</code><br>
         A Evolution aceita um webhook por instância. Ligar ao Vendeuzap <b>desliga essa outra integração</b>.</div>` : ''}
       <form method="post" action="/admin/clients/${c.id}/evolution-webhook" ${otherHook ? raw(`onsubmit="return confirm('A outra integração desta instância vai parar de receber mensagens. Continuar?')"`) : ''}>

@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
 import type { DB } from '../db.js';
 import { now } from '../db.js';
@@ -34,7 +34,7 @@ const csvCell = (v: unknown): string => {
 
 export function registerApiRoutes(app: FastifyInstance, db: DB): void {
   /** Webhook da Evolution API. A URL contém um token secreto por cliente. */
-  app.post('/webhooks/evolution/:token', async (req, reply) => {
+  const evolutionWebhook = async (req: FastifyRequest, reply: FastifyReply) => {
     const { token } = req.params as { token: string };
     const client = db.prepare('SELECT * FROM clients WHERE webhook_token = ?').get(token) as Client | undefined;
     if (!client) return reply.code(404).send({ ok: false });
@@ -54,7 +54,10 @@ export function registerApiRoutes(app: FastifyInstance, db: DB): void {
       }
     });
     return { ok: true, results };
-  });
+  };
+  app.post('/webhooks/evolution/:token', evolutionWebhook);
+  // Com "Webhook por eventos" ligado, a Evolution acrescenta o nome do evento ao endereço (…/messages-upsert)
+  app.post('/webhooks/evolution/:token/:event', evolutionWebhook);
 
   /**
    * Registro de venda por integração (n8n, CRM, checkout, planilha).
