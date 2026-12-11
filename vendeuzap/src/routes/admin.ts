@@ -9,7 +9,7 @@ import { now } from '../db.js';
 import { processEvent } from '../dispatcher.js';
 import {
   connectInstance, createInstance, evolutionConfigured, requestPairingCode, fetchLabels, findInstanceWebhook, getInstanceState,
-  type InstanceState, type InstanceWebhook, isDeadConnection, logoutInstance, resetInstance, setInstanceWebhook, webhookHasMessages, webhookIsOurs,
+  deleteInstance, EvolutionError, type InstanceState, type InstanceWebhook, isDeadConnection, logoutInstance, resetInstance, setInstanceWebhook, webhookHasMessages, webhookIsOurs,
 } from '../integrations/evolution.js';
 import { googleAdsApiEnabled } from '../integrations/platforms.js';
 import { renderMarkdown } from '../lib/markdown.js';
@@ -95,7 +95,7 @@ function clientPage(db: DB, c: Client, tab: Tab, body: Raw, flash: string | null
   const failed = failedEvents(db, c.id);
   const tabs: [Tab, string, string][] = [
     ['overview', 'Visão geral', ''],
-    ['contacts', 'Conversas', '/contacts'],
+    ['contacts', 'Leads', '/contacts'],
     ['sales', 'Vendas', '/sales'],
     ['events', 'Envios', '/events'],
     ['links', 'Links', '/links'],
@@ -141,7 +141,7 @@ function qualifyButton(contact: Contact, backUrl: string): Raw {
     <input type="hidden" name="back" value="${backUrl}"><button class="ghost sm" title="Marcar como lead qualificado e avisar Meta e GA4">Qualificar</button></form>`;
 }
 
-/** Tabela de conversas do painel: a mesma do relatório, com os botões de qualificar e registrar venda. */
+/** Tabela de leads do painel: a mesma do relatório, com os botões de qualificar e registrar venda. */
 const panelContacts = (rows: ContactRow[], client: Client, backUrl: string): Raw =>
   contactsTable(rows, client.currency, (c) => html`<div class="row" style="justify-content:flex-end;flex-wrap:nowrap">${c.status === 'lead' ? qualifyButton(c, backUrl) : ''}${saleButton(c, client, backUrl)}</div>`);
 
@@ -191,7 +191,7 @@ function platformPill(e: TrackEvent): Raw {
 
 function eventsTable(groups: EventGroup[], clientId: number, compact = false): Raw {
   if (!groups.length) {
-    return html`<div class="empty"><b>Nenhuma conversão enviada ainda</b>Cada conversa nova e cada venda gera um envio para as plataformas configuradas.</div>`;
+    return html`<div class="empty"><b>Nenhuma conversão enviada ainda</b>Cada lead novo e cada venda gera um envio para as plataformas configuradas.</div>`;
   }
   return html`<div class="table-wrap"><table>
   <tr><th>Quando</th><th>Conversão</th><th>Contato</th><th>Enviado para</th><th></th></tr>
@@ -199,7 +199,7 @@ function eventsTable(groups: EventGroup[], clientId: number, compact = false): R
     const failed = g.rows.some((r) => r.status === 'error');
     const kind = g.kind === 'purchase'
       ? html`<b>Venda</b> <span class="muted">${g.value !== null ? brl(g.value, g.currency || 'BRL') : ''}</span>`
-      : g.kind === 'qualified' ? html`Lead qualificado` : html`Nova conversa`;
+      : g.kind === 'qualified' ? html`Lead qualificado` : html`Novo lead`;
     return html`<tr>
       <td class="muted" title="${dt(g.created_at)}">${ago(g.created_at)}</td>
       <td>${kind}</td>
@@ -352,7 +352,7 @@ function clientForm(c: Partial<Client>, action: string, submitLabel: string): Ra
     <input id="f-dv" name="default_sale_value" inputmode="decimal" value="${String(v('default_sale_value') || 0).replace('.', ',')}" style="max-width:200px">
     <details class="more"><summary>Mais opções</summary>
       <label for="f-cur">Moeda</label><input id="f-cur" name="currency" maxlength="3" value="${v('currency') || 'BRL'}" style="max-width:120px">
-      <label class="check"><input type="checkbox" name="send_lead_event" value="1" ${check('send_lead_event')}> <span>Avisar as plataformas também quando chega uma conversa nova (evento de Lead)</span></label>
+      <label class="check"><input type="checkbox" name="send_lead_event" value="1" ${check('send_lead_event')}> <span>Avisar as plataformas também quando chega um lead novo (evento de Lead)</span></label>
       <label class="check"><input type="checkbox" name="invisible_ref" value="1" ${check('invisible_ref')}> <span>Esconder o código de rastreio na mensagem<br><span class="help">Mais discreto, porém o código pode se perder se o lead reescrever a mensagem. Sem esta opção, aparece um código curto como "(cód. VZ-AB12CD)".</span></span></label>
     </details>`)}
 
@@ -391,10 +391,31 @@ function clientForm(c: Partial<Client>, action: string, submitLabel: string): Ra
       <p class="help">${googleAdsApiEnabled() ? 'O servidor tem acesso à API do Google Ads: com os IDs preenchidos, o envio é automático.' : 'O servidor não tem credenciais da API do Google Ads. Use a importação agendada (link na aba Instalação), que só precisa do nome da conversão.'}</p>
     </details>`, 'google-ads')}
 
-  ${'id' in c && c.id && !customer ? section('Status', 'Clientes pausados deixam de registrar conversas e enviar conversões.', html`
+  ${'id' in c && c.id && !customer ? section('Status', 'Clientes pausados deixam de registrar leads e enviar conversões.', html`
     <label class="check"><input type="checkbox" name="active" value="1" ${check('active')}> <span>Cliente ativo</span></label>`) : ''}
   <div class="row" style="justify-content:flex-end;border-top:1px solid var(--line);padding-top:16px"><button>${submitLabel}</button></div>
   </form>`;
+}
+
+/** "Zona de perigo" da aba Configurações: excluir de vez (só a agência vê). */
+function deleteSection(db: DB, c: Client): Raw {
+  if (isCustomer()) return html``;
+  const n = (sql: string) => (db.prepare(sql).get(c.id) as { n: number }).n;
+  const leads = n('SELECT COUNT(*) n FROM contacts WHERE client_id = ?');
+  const sales = n('SELECT COUNT(*) n FROM sales WHERE client_id = ?');
+  const acc = c.account_id ? (db.prepare('SELECT plan, status FROM accounts WHERE id = ?').get(c.account_id) as { plan: string; status: string } | undefined) : undefined;
+  const billing = acc && ['active', 'trialing', 'past_due'].includes(acc.status);
+  return html`<div class="card" style="margin-top:24px;border-color:var(--err)">
+    <h3 style="margin-top:0;color:var(--err)">Excluir cliente</h3>
+    <p class="muted">Apaga <b>definitivamente</b> este cliente e tudo o que está ligado a ele: <b>${leads} lead${leads === 1 ? '' : 's'}</b>, <b>${sales} venda${sales === 1 ? '' : 's'}</b>, os envios para Meta e Google, os links rastreáveis e o relatório. <b>Não tem como desfazer.</b>
+      Para apenas parar de registrar, desmarque "Cliente ativo" acima e salve (pausar).</p>
+    ${billing ? html`<div class="notice">Este cliente tem uma assinatura ${acc!.status === 'past_due' ? 'com pagamento atrasado' : 'ativa'} (plano ${planLabel(acc!.plan)}). Excluir <b>não cancela a cobrança</b> no Stripe.</div>` : ''}
+    <form method="post" action="/admin/clients/${c.id}/delete" onsubmit="return confirm('Excluir ${c.name.replace(/['"\\]/g, '')} definitivamente? Isto não pode ser desfeito.')">
+      <label for="del-confirm">Para confirmar, digite o nome do cliente: <b>${c.name}</b></label>
+      <input id="del-confirm" name="confirm" required autocomplete="off" style="max-width:360px">
+      <label class="check" style="margin-top:10px"><input type="checkbox" name="delete_instance" value="1"> <span>Apagar também a instância no WhatsApp Manager (Evolution). O WhatsApp deste cliente será desconectado e o histórico guardado lá, apagado.</span></label>
+      <div class="row" style="margin-top:14px"><button class="danger">Excluir definitivamente</button></div>
+    </form></div>`;
 }
 
 function readClientForm(f: Form, existing?: Client): Record<string, unknown> {
@@ -486,7 +507,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
     ${items.length ? html`<div class="grid g3">${items.map(({ c, s }) => html`
       <a class="card client-card" href="/admin/clients/${c.id}">
         <div class="top"><h3 style="margin:0">${c.name}</h3><span class="muted small">${c.whatsapp_number ? formatPhone(c.whatsapp_number) : 'WhatsApp não informado'}</span>${connection(c, alerts.get(c.id))}</div>
-        <div class="nums"><div><b>${s.leads}</b><span>conversas</span></div><div><b>${s.sales}</b><span>vendas</span></div><div><b>${brl(s.revenue, c.currency).replace(/,\d{2}$/, '')}</b><span>faturado</span></div></div>
+        <div class="nums"><div><b>${s.leads}</b><span>leads</span></div><div><b>${s.sales}</b><span>vendas</span></div><div><b>${brl(s.revenue, c.currency).replace(/,\d{2}$/, '')}</b><span>faturado</span></div></div>
         <div class="foot">${platformsFor(c).length ? platformsFor(c).map((p) => html`<span class="chip">${PLATFORM_LABEL[p]}</span>`) : html`<span class="pill pill-warn">Falta configurar Meta ou Google</span>`}</div>
       </a>`)}</div>`
     : html`<div class="card empty"><b>Nenhum número ainda</b><p>Adicione o primeiro número para conectar o WhatsApp.</p>${canAdd ? html`<a class="btn" href="/admin/clients/new">+ Adicionar número</a>` : ''}</div>`}
@@ -529,14 +550,14 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
     ${clients.length ? html`
     <div class="grid g4" style="margin-bottom:22px">
       <div class="card kpi"><div class="l">Clientes ativos</div><div class="v">${clients.filter((c) => c.active).length}</div></div>
-      <div class="card kpi"><div class="l">Conversas novas</div><div class="v">${total.leads}</div></div>
+      <div class="card kpi"><div class="l">Leads novos</div><div class="v">${total.leads}</div></div>
       <div class="card kpi"><div class="l">Vendas rastreadas</div><div class="v">${total.sales}</div></div>
       <div class="card kpi"><div class="l">Faturamento rastreado</div><div class="v" style="font-size:${revenueByCurrency.size > 1 ? '20px' : ''}">${revenueText}</div></div>
     </div>
     <div class="grid g3">${items.map(({ c, s, failed }) => html`
       <a class="card client-card" href="/admin/clients/${c.id}">
         <div class="top"><h3 style="margin:0">${c.name}</h3><span class="muted small">${formatPhone(c.whatsapp_number)}</span>${connection(c, alerts.get(c.id))}</div>
-        <div class="nums"><div><b>${s.leads}</b><span>conversas</span></div><div><b>${s.sales}</b><span>vendas</span></div><div><b>${brl(s.revenue, c.currency).replace(/,\d{2}$/, '')}</b><span>faturado</span></div></div>
+        <div class="nums"><div><b>${s.leads}</b><span>leads</span></div><div><b>${s.sales}</b><span>vendas</span></div><div><b>${brl(s.revenue, c.currency).replace(/,\d{2}$/, '')}</b><span>faturado</span></div></div>
         <div class="foot">${platformsFor(c).length ? platformsFor(c).map((p) => html`<span class="chip">${PLATFORM_LABEL[p]}</span>`) : html`<span class="pill pill-warn">Nenhum destino configurado</span>`}
           ${failed ? html`<span class="pill pill-err">${failed} envio${failed > 1 ? 's' : ''} com falha</span>` : ''}</div>
       </a>`)}</div>`
@@ -602,7 +623,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
       ${kpiRow(s, c.currency)}
       <div class="grid g2" style="margin-top:16px">${sourcesCard(s, c.currency)}${funnelCard(s)}</div>
       <div style="margin-top:16px">${campaignsCard(s, c.currency)}</div>
-      <div class="card" style="margin-top:16px"><div class="card-head"><h2>Conversas recentes</h2><a href="/admin/clients/${c.id}/contacts">Ver todas →</a></div>
+      <div class="card" style="margin-top:16px"><div class="card-head"><h2>Leads recentes</h2><a href="/admin/clients/${c.id}/contacts">Ver todas →</a></div>
         ${panelContacts(recent, c, `/admin/clients/${c.id}`)}</div>`;
     send(reply, clientPage(db, c, 'overview', body, flashOf(req)));
   });
@@ -646,7 +667,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
           <td class="num"><b>${brl(r.value, r.currency)}</b></td>
           <td class="num"><form method="post" action="/admin/sales/${r.id}/delete" onsubmit="return confirm('Excluir esta venda? Conversões que já foram enviadas para Meta e Google não são desfeitas.')"><button class="danger sm">Excluir</button></form></td>
         </tr>`)}</table></div>`
-      : html`<div class="empty"><b>Nenhuma venda ainda</b>As vendas são identificadas pelas frases de confirmação, pela etiqueta do WhatsApp ou marcadas manualmente em Conversas.</div>`}
+      : html`<div class="empty"><b>Nenhuma venda ainda</b>As vendas são identificadas pelas frases de confirmação, pela etiqueta do WhatsApp ou marcadas manualmente em Leads.</div>`}
     </div>`;
     send(reply, clientPage(db, c, 'sales', body, flashOf(req)));
   });
@@ -685,7 +706,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
     const body = html`<div class="grid g2">
       <div class="stack">
         ${links.length ? links.map((l) => html`<div class="card">
-          <div class="card-head"><div><h3>${l.name}</h3><span class="muted small">${l.clicks} clique${l.clicks === 1 ? '' : 's'} · ${l.leads} conversa${l.leads === 1 ? '' : 's'}</span></div>
+          <div class="card-head"><div><h3>${l.name}</h3><span class="muted small">${l.clicks} clique${l.clicks === 1 ? '' : 's'} · ${l.leads} lead${l.leads === 1 ? '' : 's'}</span></div>
             <form method="post" action="/admin/links/${l.id}/delete" onsubmit="return confirm('Excluir este link? Quem clicar nele verá uma página de erro.')"><button class="danger sm">Excluir</button></form></div>
           ${copyable(`${config.baseUrl}/r/${l.slug}`)}
           <p class="muted small" style="margin:0">Mensagem: "${l.message}"${l.utm_campaign ? html` · campanha <b>${l.utm_campaign}</b>` : ''}</p>
@@ -753,7 +774,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
         <a class="btn ghost" href="/admin/clients/${c.id}/links">Criar link</a>`, true)}
 
       ${step(6, false, 'Compartilhar o relatório com o cliente', html``,
-        html`<p class="muted">Página só de leitura, sem login, com conversas, vendas e faturamento por origem.</p>${copyable(`${config.baseUrl}/report/${c.report_token}`)}`)}
+        html`<p class="muted">Página só de leitura, sem login, com leads, vendas e faturamento por origem.</p>${copyable(`${config.baseUrl}/report/${c.report_token}`)}`)}
     </ol></div>
 
     <details class="card more" style="margin-top:16px"><summary>Integrações avançadas (API e Google Ads)</summary>
@@ -774,7 +795,35 @@ export function registerAdminRoutes(app: FastifyInstance, db: DB): void {
   app.get('/admin/clients/:id/edit', async (req, reply) => {
     const c = visibleClient((req.params as Form).id);
     if (!c) return notFound(reply);
-    send(reply, clientPage(db, c, 'edit', clientForm(c, `/admin/clients/${c.id}`, 'Salvar alterações'), flashOf(req)));
+    send(reply, clientPage(db, c, 'edit', html`${clientForm(c, `/admin/clients/${c.id}`, 'Salvar alterações')}${deleteSection(db, c)}`, flashOf(req)));
+  });
+
+  /**
+   * Exclui o cliente e tudo o que depende dele (leads, vendas, envios, links, etiquetas e alertas; o banco apaga em cascata).
+   * Só a agência; exige digitar o nome do cliente. Opcionalmente apaga também a instância na Evolution.
+   */
+  app.post('/admin/clients/:id/delete', async (req, reply) => {
+    if (isCustomer()) return notFound(reply);
+    const c = visibleClient((req.params as Form).id);
+    if (!c) return notFound(reply);
+    const f = (req.body as Form) || {};
+    const edit = `/admin/clients/${c.id}/edit`;
+    const norm = (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (norm(f.confirm || '') !== norm(c.name)) {
+      return back(reply, edit, 'Erro: o nome digitado não confere. Nada foi excluído.');
+    }
+    if (f.delete_instance && evolutionConfigured() && c.evolution_instance) {
+      try {
+        await deleteInstance(c.evolution_instance);
+      } catch (err) {
+        if (!(err instanceof EvolutionError && err.status === 404)) {
+          return back(reply, edit, `Erro: não foi possível apagar a instância no WhatsApp Manager (${(err as Error).message.slice(0, 160)}). Nada foi excluído. Tente de novo ou desmarque essa opção.`);
+        }
+      }
+    }
+    db.prepare('DELETE FROM clients WHERE id = ?').run(c.id);
+    req.log.warn({ clientId: c.id, name: c.name, instance: c.evolution_instance, instanceDeleted: Boolean(f.delete_instance) }, 'cliente excluído');
+    return back(reply, '/admin', `Cliente "${c.name}" excluído${f.delete_instance ? ' e instância apagada no WhatsApp Manager' : ''}.`);
   });
 
   app.post('/admin/clients/:id', async (req, reply) => {

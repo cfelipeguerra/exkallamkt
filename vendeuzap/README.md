@@ -131,7 +131,7 @@ Para customizar widgets de WhatsApp no site, a tag expõe `Vendeuzap.whatsappUrl
 | `GET /feeds/google-ads/:token.csv` | Feed para upload agendado do Google Ads |
 | `GET /conectar/:link` | Página pública para o cliente conectar o próprio WhatsApp (QR Code ou código de pareamento). Link assinado, vale 7 dias, gerado na aba Instalação |
 | `GET /report/:token` | Relatório do cliente (resumo) |
-| `GET /report/:token/conversas` | Conversas do cliente: nome, telefone, origem, entrada e última mensagem (somente leitura). Filtros por período de entrada (hoje, 7, 14, 30 dias, personalizado), origem, situação e busca. Ordem padrão: pela primeira mensagem, da mais nova para a mais antiga |
+| `GET /report/:token/leads` | Leads do cliente (cada pessoa conta uma vez, na data do 1º contato): nome, telefone, origem, entrada e última mensagem (somente leitura). Filtros por período de entrada (hoje, 7, 14, 30 dias, personalizado), origem, situação e busca. Ordem padrão: pela primeira mensagem, da mais nova para a mais antiga |
 | `GET /health` | Health check |
 
 ## Monitoramento da conexão

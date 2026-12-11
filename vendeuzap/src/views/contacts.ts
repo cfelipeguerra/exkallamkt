@@ -165,7 +165,7 @@ export function filtersBar(base: string, f: ContactFilters): Raw {
           <button class="sm">Aplicar</button></form>`
       : ''}
     <form class="filters" method="get" action="${base}">
-      <div class="seg">${([['', 'Todas'], ['lead', 'Leads'], ['qualified', 'Qualificados'], ['customer', 'Clientes']] as const).map(([k, l]) => html`<a class="${f.status === k ? 'on' : ''}" href="${filterUrl(base, f, { status: k })}">${l}</a>`)}</div>
+      <div class="seg">${([['', 'Todos'], ['lead', 'Novos'], ['qualified', 'Qualificados'], ['customer', 'Clientes']] as const).map(([k, l]) => html`<a class="${f.status === k ? 'on' : ''}" href="${filterUrl(base, f, { status: k })}">${l}</a>`)}</div>
       ${hidden('status', f.status)}${f.period !== 'all' ? hidden('periodo', f.period) : ''}${f.period === 'custom' ? html`${hidden('from', f.from)}${hidden('to', f.to)}` : ''}${f.order === 'old' ? hidden('ordem', 'old') : ''}
       <select name="source" onchange="this.form.submit()" aria-label="Origem"><option value="">Todas as origens</option>
         ${Object.entries(SOURCE_LABEL).map(([k, l]) => html`<option value="${k}" ${f.source === k ? raw('selected') : ''}>${l}</option>`)}</select>
@@ -187,7 +187,7 @@ function pager(base: string, f: ContactFilters, page: number, pages: number): Ra
  */
 export function contactsTable(rows: ContactRow[], currency: string, actions?: (c: ContactRow) => Raw): Raw {
   if (!rows.length) {
-    return html`<div class="empty"><b>Nenhuma conversa encontrada</b>As conversas aparecem aqui assim que o WhatsApp receber mensagens. Se há filtros ativos, tente ampliar o período.</div>`;
+    return html`<div class="empty"><b>Nenhum lead encontrado</b>Os leads aparecem aqui assim que o WhatsApp receber mensagens. Se há filtros ativos, tente ampliar o período.</div>`;
   }
   return html`<div class="table-wrap"><table>
   <tr><th>Contato</th><th>Origem</th><th>Situação</th><th>Entrou em</th><th class="hide-sm">Última mensagem</th><th class="num">Comprou</th>${actions ? html`<th></th>` : ''}</tr>
@@ -205,8 +205,8 @@ export function contactsTable(rows: ContactRow[], currency: string, actions?: (c
 
 /** Cabeçalho da lista: total, ordem atual (com botão para inverter) e paginação. */
 export function listSummary(base: string, f: ContactFilters, total: number, page: number, pages: number): Raw {
-  const first = f.order === 'new' ? 'mais recentes primeiro' : 'mais antigas primeiro';
-  return html`<div class="list-sum"><span class="muted small"><b>${total}</b> conversa${total === 1 ? '' : 's'} · ordenadas pela entrada, ${first}
+  const first = f.order === 'new' ? 'mais recentes primeiro' : 'mais antigos primeiro';
+  return html`<div class="list-sum"><span class="muted small"><b>${total}</b> lead${total === 1 ? '' : 's'} · ordenados pela entrada, ${first}
     · <a href="${filterUrl(base, f, { order: f.order === 'new' ? 'old' : 'new' })}">inverter ordem</a></span>${pager(base, f, page, pages)}</div>`;
 }
 

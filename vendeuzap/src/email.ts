@@ -116,9 +116,9 @@ export function subscriptionEndedEmail(to: string): Email {
     to,
     subject: 'Sua assinatura do Vendeuzap foi encerrada',
     html: wrap('Assinatura encerrada', `
-<p>Sua assinatura do Vendeuzap foi encerrada, e os seus números deixaram de registrar conversas e enviar vendas para as plataformas.</p>
+<p>Sua assinatura do Vendeuzap foi encerrada, e os seus números deixaram de registrar leads e enviar vendas para as plataformas.</p>
 <p>Os dados que já estavam no painel continuam guardados. Para voltar, é só assinar de novo ou responder este e-mail.</p>`),
-    text: 'Sua assinatura do Vendeuzap foi encerrada, e os seus números deixaram de registrar conversas e enviar vendas. Os dados continuam guardados. Para voltar, assine de novo ou responda este e-mail.',
+    text: 'Sua assinatura do Vendeuzap foi encerrada, e os seus números deixaram de registrar leads e enviar vendas. Os dados continuam guardados. Para voltar, assine de novo ou responda este e-mail.',
   };
 }
 
@@ -145,7 +145,7 @@ ${button(info.panelUrl, 'Abrir no painel')}`),
 export function connectionAlertEmail(to: string, info: { name: string; kind: 'disconnected' | 'silent'; detail: string; panelUrl: string }): Email {
   const title = info.kind === 'disconnected' ? 'WhatsApp desconectado' : 'WhatsApp conectado, mas sem mensagens';
   const what = info.kind === 'disconnected'
-    ? 'O número perdeu a conexão com o WhatsApp Manager e deixou de registrar conversas. Em geral é preciso ler o QR Code de novo.'
+    ? 'O número perdeu a conexão com o WhatsApp Manager e deixou de registrar leads. Em geral é preciso ler o QR Code de novo.'
     : 'O número aparece como conectado, mas parou de receber mensagens. Isso costuma indicar que a conexão travou (por exemplo, depois de um reinício da Evolution).';
   return {
     to,

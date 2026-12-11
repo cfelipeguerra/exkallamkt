@@ -83,7 +83,7 @@ export const sourceChip = (source: string): Raw =>
   html`<span class="chip src-${source}" title="${SOURCE_HINT[source] ?? ''}">${SOURCE_LABEL[source] ?? source}</span>`;
 
 export const STATUS_PILL: Record<string, Raw> = {
-  lead: html`<span class="pill">Lead</span>`,
+  lead: html`<span class="pill">Novo</span>`,
   qualified: html`<span class="pill pill-info">Qualificado</span>`,
   customer: html`<span class="pill pill-ok">Cliente</span>`,
 };

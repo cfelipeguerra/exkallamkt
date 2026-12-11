@@ -6,28 +6,35 @@ import { campaignsCard, funnelCard, kpiRow, sourcesCard } from '../views/compone
 import { contactsTable, filtersBar, formatPhone, listSummary, pagerBottom, parseContactFilters, queryContacts } from '../views/contacts.js';
 import { ago, brl, dt, html, initials, layout, sourceChip, type Raw } from '../views/html.js';
 
-const tabsOf = (token: string, on: 'resumo' | 'conversas'): Raw => html`<nav class="tabs">
+const tabsOf = (token: string, on: 'resumo' | 'leads'): Raw => html`<nav class="tabs">
   <a class="${on === 'resumo' ? 'on' : ''}" href="/report/${token}">Resumo</a>
-  <a class="${on === 'conversas' ? 'on' : ''}" href="/report/${token}/conversas">Conversas</a></nav>`;
+  <a class="${on === 'leads' ? 'on' : ''}" href="/report/${token}/leads">Leads</a></nav>`;
 
 /** Relatório somente leitura para o cliente final (link com token secreto). */
 export function registerReportRoutes(app: FastifyInstance, db: DB): void {
   const byToken = (token: string) => db.prepare('SELECT * FROM clients WHERE report_token = ?').get(token) as Client | undefined;
 
-  /** Lista de conversas (leads): nome, telefone, origem, entrada e última mensagem. Sem botões de edição. */
+  /** Lista de leads: nome, telefone, origem, entrada e última mensagem. Sem botões de edição. */
+  // Endereço antigo (links já enviados): redireciona para a lista de leads
   app.get('/report/:token/conversas', async (req, reply) => {
+    const { token } = req.params as { token: string };
+    const qs = req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '';
+    return reply.redirect(`/report/${token}/leads${qs}`, 301);
+  });
+
+  app.get('/report/:token/leads', async (req, reply) => {
     const { token } = req.params as { token: string };
     const c = byToken(token);
     if (!c) return reply.code(404).type('text/plain').send('Relatório não encontrado');
     const f = parseContactFilters(req.query as Record<string, unknown>);
-    const base = `/report/${token}/conversas`;
+    const base = `/report/${token}/leads`;
     const { rows, total, pages, page } = queryContacts(db, c.id, f);
     const body = html`
-    <div class="page-head"><div><h1>${c.name}</h1><p class="sub">Conversas do WhatsApp · atualizado em tempo real</p></div></div>
-    ${tabsOf(token, 'conversas')}
+    <div class="page-head"><div><h1>${c.name}</h1><p class="sub">Leads do WhatsApp · atualizado em tempo real</p></div></div>
+    ${tabsOf(token, 'leads')}
     <div class="card">${filtersBar(base, f)}${listSummary(base, f, total, page, pages)}${contactsTable(rows, c.currency)}${pagerBottom(base, f, page, pages)}</div>
     <p class="help" style="text-align:center;margin-top:20px">Por segurança, o conteúdo das mensagens não é armazenado: mostramos quem chamou, de onde veio e quando.</p>`;
-    reply.header('X-Robots-Tag', 'noindex').type('text/html').send(layout(`Conversas ${c.name}`, body, { nav: false }));
+    reply.header('X-Robots-Tag', 'noindex').type('text/html').send(layout(`Leads ${c.name}`, body, { nav: false }));
   });
 
   app.get('/report/:token', async (req, reply) => {
@@ -57,7 +64,7 @@ export function registerReportRoutes(app: FastifyInstance, db: DB): void {
         )}</table></div>`
       : html`<div class="empty"><b>Nenhuma venda registrada ainda</b></div>`}
     </div>
-    <p class="help" style="text-align:center;margin-top:20px"><a href="/report/${token}/conversas">Ver todas as conversas →</a></p>`;
+    <p class="help" style="text-align:center;margin-top:20px"><a href="/report/${token}/leads">Ver todos os leads →</a></p>`;
     reply.header('X-Robots-Tag', 'noindex').type('text/html').send(layout(`Relatório ${c.name}`, body, { nav: false }));
   });
 }

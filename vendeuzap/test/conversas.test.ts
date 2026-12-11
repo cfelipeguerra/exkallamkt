@@ -76,15 +76,15 @@ test('datas: início do dia no fuso do painel e intervalo personalizado inclusiv
 });
 
 test('"Personalizado" sem datas mostra os campos de data e não filtra nada ainda', async () => {
-  const r = await app.inject({ method: 'GET', url: '/report/rep-conv/conversas?periodo=custom' });
+  const r = await app.inject({ method: 'GET', url: '/report/rep-conv/leads?periodo=custom' });
   assert.match(r.body, /name="from"/);
   assert.match(r.body, /name="to"/);
   assert.deepEqual(order(r.body, ['Sabado', 'Segunda', 'Terca A', 'Terca B', 'Antiga']).length, 5);
-  assert.ok(!(await app.inject({ method: 'GET', url: '/report/rep-conv/conversas?periodo=7' })).body.includes('name="from"'));
+  assert.ok(!(await app.inject({ method: 'GET', url: '/report/rep-conv/leads?periodo=7' })).body.includes('name="from"'));
 });
 
 test('relatório do cliente: conversas com nome, telefone, origem e última mensagem, só leitura', async () => {
-  const r = await app.inject({ method: 'GET', url: '/report/rep-conv/conversas' });
+  const r = await app.inject({ method: 'GET', url: '/report/rep-conv/leads' });
   assert.equal(r.statusCode, 200);
   assert.deepEqual(order(r.body, ['Sabado', 'Segunda', 'Terca A', 'Terca B']), ['Terca B', 'Terca A', 'Segunda', 'Sabado']);
   assert.match(r.body, /\(11\) 91111-0004/, 'telefone completo');
@@ -92,23 +92,23 @@ test('relatório do cliente: conversas com nome, telefone, origem e última mens
   assert.match(r.body, /Última mensagem/);
   assert.match(r.body, /Anúncio no WhatsApp/);
   assert.ok(!/\/admin\/contacts\//.test(r.body), 'sem botões de editar');
-  const f = await app.inject({ method: 'GET', url: '/report/rep-conv/conversas?periodo=7&source=tag' });
+  const f = await app.inject({ method: 'GET', url: '/report/rep-conv/leads?periodo=7&source=tag' });
   assert.deepEqual(order(f.body, ['Sabado', 'Segunda', 'Terca A', 'Terca B']), ['Terca B']);
-  assert.equal((await app.inject({ method: 'GET', url: '/report/token-errado/conversas' })).statusCode, 404);
+  assert.equal((await app.inject({ method: 'GET', url: '/report/token-errado/leads' })).statusCode, 404);
   const resumo = await app.inject({ method: 'GET', url: '/report/rep-conv' });
-  assert.match(resumo.body, /href="\/report\/rep-conv\/conversas"/);
+  assert.match(resumo.body, /href="\/report\/rep-conv\/leads"/);
   // Link do relatório de um cliente não mostra contatos de outro
   db.prepare(`INSERT INTO clients (name, slug, whatsapp_number, evolution_instance, webhook_token, report_token, api_token)
               VALUES ('Outro', 'outro', '5511900000001', 'outro', 'wh2', 'rep-outro', 'api2')`).run();
-  assert.ok(!(await app.inject({ method: 'GET', url: '/report/rep-outro/conversas' })).body.includes('Terca B'));
+  assert.ok(!(await app.inject({ method: 'GET', url: '/report/rep-outro/leads' })).body.includes('Terca B'));
 });
 
 test('paginação: 50 por página', async () => {
   const ins = db.prepare(`INSERT INTO contacts (client_id, phone, push_name, messages_in, first_message_at, last_message_at) VALUES (?, ?, ?, 1, ?, ?)`);
   for (let i = 0; i < 60; i++) ins.run(clientId, `551192000${String(i).padStart(4, '0')}`, `Em massa ${i}`, nowS() - 365 * DAY - i, nowS());
-  const p1 = await app.inject({ method: 'GET', url: '/report/rep-conv/conversas', headers: {} });
+  const p1 = await app.inject({ method: 'GET', url: '/report/rep-conv/leads', headers: {} });
   assert.match(p1.body, /Página 1 de 2/);
-  const p2 = await app.inject({ method: 'GET', url: '/report/rep-conv/conversas?pagina=2' });
+  const p2 = await app.inject({ method: 'GET', url: '/report/rep-conv/leads?pagina=2' });
   assert.match(p2.body, /Página 2 de 2/);
   assert.match(p2.body, /← Anterior/);
 });

@@ -1,6 +1,6 @@
 # Como conectar a Meta, o Google Analytics e o Google Ads
 
-O Vendeuzap envia cada venda, e cada conversa nova, para as plataformas de anúncio do cliente. Configure só as que o cliente usa. Os nomes dos menus da Meta e do Google mudam de tempos em tempos, então algum botão pode estar com um nome um pouco diferente.
+O Vendeuzap envia cada venda, e cada lead novo, para as plataformas de anúncio do cliente. Configure só as que o cliente usa. Os nomes dos menus da Meta e do Google mudam de tempos em tempos, então algum botão pode estar com um nome um pouco diferente.
 
 ## Antes de começar
 
@@ -8,17 +8,17 @@ O Vendeuzap envia cada venda, e cada conversa nova, para as plataformas de anún
 2. **Combine com a equipe do cliente como a venda será marcada:**
    - uma frase de confirmação enviada pela equipe, como "pagamento confirmado" (de preferência com o valor: "Total: R$ 350,00");
    - a etiqueta **Venda** no app WhatsApp Business;
-   - ou o botão **Registrar venda**, na aba **Conversas**.
+   - ou o botão **Registrar venda**, na aba **Leads**.
 3. **Valor padrão:** em **Configurações**, preencha "Valor usado quando a conversa não informa o valor" com o ticket médio. Com 0, uma venda sem valor chega às plataformas como R$ 0.
 4. **Modo simulação:** se aparecer uma faixa amarela "Modo simulação ativo" no topo do painel, nada está sendo enviado de verdade. Quem administra o servidor precisa trocar `DRY_RUN=true` por `DRY_RUN=false` no Coolify e reiniciar o app.
 
 ## Leads qualificados
 
-O funil do painel tem três etapas: **Conversas**, **Qualificados** e **Compraram**. Um lead vira qualificado quando mostra interesse real, como pedir um orçamento ou agendar uma visita. Há três formas de marcar:
+O funil do painel tem três etapas: **Leads**, **Qualificados** e **Compraram**. Cada pessoa é **um lead só**, contada na data do primeiro contato: se ela voltar a falar depois, não vira outro lead. Um lead vira qualificado quando mostra interesse real, como pedir um orçamento ou agendar uma visita. Há três formas de marcar:
 
 1. **Frase de qualificação enviada pela equipe:** em **Configurações** › **Como identificar um lead qualificado**, cadastre as frases que a equipe já usa, separadas por "|". Por exemplo: `orçamento enviado|segue a proposta|visita agendada`. Vale só para mensagens que saem do WhatsApp do cliente, nunca do lead.
 2. **Etiqueta do WhatsApp Business:** a etiqueta **Qualificado** (ou o nome que estiver em Configurações).
-3. **Botão Qualificar:** na aba **Conversas**, ao lado de "Registrar venda".
+3. **Botão Qualificar:** na aba **Leads**, ao lado de "Registrar venda".
 
 Cada lead é qualificado uma vez só, e quem já comprou continua como cliente. O Vendeuzap envia:
 
@@ -66,12 +66,12 @@ Clique em **Salvar alterações**.
 
 1. No Gerenciador de Eventos, abra o conjunto de dados › **Testar eventos** e copie o código de teste (algo como `TEST12345`).
 2. No Vendeuzap, em **Configurações** › **Meta** › **Opções avançadas**, cole em **Código de evento de teste** e salve.
-3. Na aba **Conversas**, clique em **Registrar venda** num contato de teste.
+3. Na aba **Leads**, clique em **Registrar venda** num contato de teste.
 4. Em até um minuto:
    - a aba **Envios** mostra **✓ Meta**;
    - em **Testar eventos**, aparece o evento **Purchase** recebido pelo **servidor**.
 
-Para testar o evento **Lead**, mande uma mensagem de um número que nunca falou com o cliente. O Lead só é enviado na primeira conversa de cada contato.
+Para testar o evento **Lead**, mande uma mensagem de um número que nunca falou com o cliente. O Lead é enviado uma única vez por pessoa, na primeira mensagem dela.
 
 ### 5. Apagar o código de teste
 
